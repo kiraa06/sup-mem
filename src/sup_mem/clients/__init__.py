@@ -12,6 +12,7 @@ from sup_mem.clients.base import ClientAdapter
 from sup_mem.clients.claude import ClaudeClient
 from sup_mem.clients.codex import CodexClient
 from sup_mem.clients.gemini import GeminiClient
+from sup_mem.clients.hermes import HermesClient
 
 DEFAULT_CLIENT = "claude"
 
@@ -20,6 +21,7 @@ CLIENTS: dict[str, ClientAdapter] = {
     "claude": ClaudeClient(),
     "codex": CodexClient(),
     "gemini": GeminiClient(),
+    "hermes": HermesClient(),
 }
 
 

@@ -22,7 +22,7 @@ import sys
 from typing import TYPE_CHECKING
 
 from sup_mem.config import load_config
-from sup_mem.hook.emit import emit_context
+from sup_mem.hook.emit import active_client, emit_context, is_internal_turn, normalize_payload
 
 if TYPE_CHECKING:
     from sup_mem.config import Config
@@ -189,7 +189,9 @@ def _main() -> int:
     if os.environ.get("SUP_MEM_CAPTURE"):
         return 0  # inside the PreCompact extractor's child session — do nothing (PHASE10 C4)
     try:
-        data = _read_stdin()
+        data = normalize_payload(_read_stdin())
+        if is_internal_turn(data):
+            return 0  # a Hermes cron/subagent turn: nobody to inject for, nothing to log
         prompt = str(data.get("prompt", ""))
         session_id = str(data.get("session_id", ""))
         config = load_config()
@@ -198,8 +200,10 @@ def _main() -> int:
 
     parts: list[str] = []
 
-    # Tier 0 — pinned facts, always, no lookup.
-    pinned = _read_pinned(config)
+    # Tier 0 — pinned facts, always, no lookup (unless this host already carries them, e.g. a
+    # Hermes SOUL.md holding the same rules: `retrieval.pinned_skip_clients`).
+    host = active_client() or "claude"
+    pinned = "" if host in config.retrieval.pinned_skip_clients else _read_pinned(config)
     if pinned:
         parts.append(f"{_PINNED_HEADER}\n{pinned}")
 

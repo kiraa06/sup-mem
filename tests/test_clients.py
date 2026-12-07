@@ -399,4 +399,4 @@ def test_init_client_codex_wires_only_codex(
 
 def test_detect_installed_returns_known_names_only() -> None:
     # Whatever the host has, detection must only ever report names we can actually wire.
-    assert set(detect_installed()) <= {"claude", "codex", "gemini"}
+    assert set(detect_installed()) <= {"claude", "codex", "gemini", "hermes"}

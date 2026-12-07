@@ -70,11 +70,13 @@ brew tap kiraa06/sup-mem && brew install sup-mem && sup-mem init
 
 > **Which one?** Use the **FTS default until you have ~10k+ memories** (or you specifically want semantic/paraphrase matching). Then switch with `sup-mem setup --backend qdrant --yes`. Your `remember`/`recall` habits don't change — only the backend does.
 
-> **Which host?** `sup-mem init` auto-detects installed hosts (**Claude Code, Codex CLI, Gemini CLI**) and wires each — hooks + MCP server, non-clobbering, with a `.bak`. Scope it with `sup-mem init --client codex` (or `--client all`). The store also works from any other MCP client (Cursor, Zed, Claude Desktop) via the `sup-mem` MCP server; the outcome loop needs one of the three hooked hosts.
+> **Which host?** `sup-mem init` auto-detects installed hosts (**Claude Code, Codex CLI, Gemini CLI, Hermes Agent**) and wires each — hooks + MCP server, non-clobbering, with a `.bak`. Scope it with `sup-mem init --client codex` (or `--client all`). The store also works from any other MCP client (Cursor, Zed, Claude Desktop) via the `sup-mem` MCP server; the outcome loop needs one of the hooked hosts.
 >
 > ℹ️ **"Gemini CLI" means the `gemini` terminal command — not [Antigravity](https://antigravity.google), Google's agent IDE.** Antigravity is a *separate* host with its own hooks (`~/.gemini/config/hooks.json`) and MCP (`mcp_config.json`); a first-class sup-mem adapter for it isn't shipped yet. For now, register the `sup-mem` MCP server in its `mcp_config.json` by hand for tool-based `recall`/`remember`.
 
-Then **restart the host(s)** (Claude Code / Codex / Gemini) so they load the new hook + MCP server.
+> **Hermes Agent** is wired through its shell hooks (`pre_llm_call` injects, `post_llm_call` attributes) and its own `hermes config` CLI, so `config.yaml` is never edited by hand. Hermes asks for consent once per new hook: approve it at the CLI prompt or launch once with `hermes --accept-hooks` (Desktop/TUI skip unapproved hooks; `hermes hooks doctor` shows the state). Hermes has no shell event before compaction, so PreCompact capture and the session-start manifest are not wired there. If your Hermes `SOUL.md` already carries your pinned facts, set `pinned_skip_clients = ["hermes"]` under `[retrieval]` so they aren't injected twice.
+
+Then **restart the host(s)** (Claude Code / Codex / Gemini / Hermes) so they load the new hook + MCP server.
 
 ---
 
@@ -204,13 +206,13 @@ MCP client**.
 | Evidence-based decay + hard size caps | ✓ | partial | ✗ |
 | Survives context compaction (PreCompact capture) | ✓ | ✗ | ✗ |
 | Zero-infra default (no Docker, no model) | ✓ | varies (often hosted/vector) | ✓ |
-| **Full outcome loop runs on** | Claude Code · Codex · Gemini CLI | ✗ | ✗ |
+| **Full outcome loop runs on** | Claude Code · Codex · Gemini CLI · Hermes Agent | ✗ | ✗ |
 | Store usable from | any MCP client (local) | hosted SaaS + SDKs | its host only |
 | Semantic (vector) retrieval | opt-in (Qdrant) | ✓ default | ✗ |
 
 The store works in any MCP client (Cursor, Zed, Claude Desktop, …). The **outcome loop** — the
 part that makes memory accountable for its context budget — lights up wherever the host exposes
-inject + after-response + transcript hooks: **Claude Code, Codex, and Gemini CLI** today. Need a
+inject + after-response + transcript hooks: **Claude Code, Codex, Gemini CLI, and Hermes Agent** today. Need a
 hosted service across many frameworks? Reach for mem0 or Zep. Live in these CLIs and want memory
 that pays its own way? That's this.
 
@@ -257,7 +259,7 @@ The per-prompt cost is dominated by Python process startup, not sup-mem's work �
 
 | Command | Does |
 |---|---|
-| `sup-mem init` | Create the SQLite FTS store, write config + pinned-facts, wire hooks + MCP into detected hosts (`--client claude\|codex\|gemini\|all`). |
+| `sup-mem init` | Create the SQLite FTS store, write config + pinned-facts, wire hooks + MCP into detected hosts (`--client claude\|codex\|gemini\|hermes\|all`). |
 | `sup-mem setup --backend qdrant [--yes]` | Bring up Qdrant, detect the embedder, create the collection, register. |
 | `sup-mem migrate-native [--dry-run]` | Copy Claude Code's built-in file memories (`~/.claude/projects/*/memory`) into the store. Copy-only, idempotent — re-run anytime to pick up stragglers. |
 | `sup-mem tune [--apply]` | Counterfactual threshold replay against recorded outcomes; recommends (and optionally applies) a better threshold. |

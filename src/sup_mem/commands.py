@@ -711,6 +711,7 @@ def cmd_init(
         "claude": {"claude_dir": claude_dir, "claude_json": claude_json, "use_cli": use_cli},
         "codex": {"codex_home": codex_home},
         "gemini": {"gemini_home": gemini_home},
+        "hermes": {},
     }
 
     console.print(f"[green]✓[/] sup-mem ready (SQLite FTS) — {config.data_dir}")

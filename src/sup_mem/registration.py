@@ -1,4 +1,7 @@
-"""Register the hook + MCP server into Claude Code config — NON-CLOBBERING (HANDOVER §7).
+"""Register the hook + MCP server into each host's config — NON-CLOBBERING (HANDOVER §7).
+
+Claude Code is described below; Codex, Gemini and Hermes follow the same merge rules (Hermes
+through its own `hermes config` CLI — see ``register_into_hermes``).
 
 Layout (Claude Code, 2026 — verified on-machine):
   * Hooks live in ``~/.claude/settings.json`` under ``hooks`` (``UserPromptSubmit`` stdout is
@@ -59,6 +62,15 @@ GEMINI_EVENTS: dict[str, str] = {
     "stop": "AfterAgent",
     "pre_compact": "PreCompress",
 }
+# Hermes runs shell hooks for its plugin-hook events. Only two roles map: there is no shell event
+# before compaction (no PreCompact capture) and no session-start event that can inject context.
+HERMES_EVENTS: dict[str, str] = {
+    "user_prompt_submit": "pre_llm_call",
+    "stop": "post_llm_call",
+}
+# Hermes timeouts (seconds; it defaults to 60). The prompt hook bounds its own embedder at 5 s;
+# the stop hook gets the whole conversation on stdin, so it gets more room.
+HERMES_TIMEOUTS: dict[str, int] = {"user_prompt_submit": 10, "stop": 30}
 MCP_SERVER_NAME = "sup-mem"
 _ASSIGNMENT = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*=")  # a leading ``VAR=value`` env token
 
@@ -523,6 +535,128 @@ def register_into_gemini(config: Config, *, gemini_home: Path | None = None) -> 
         "config_dir": str(home),
         "settings_path": str(settings_path),
         "mcp_target": str(settings_path),
+        "hooks_changed": hooks_changed,
+        "mcp_changed": mcp_changed,
+        "mcp_command": command,
+        "warnings": warnings,
+    }
+
+
+# --------------------------------------------------------------------------------------------
+# Hermes Agent  →  its own config.yaml, written ONLY through the `hermes config` CLI
+# --------------------------------------------------------------------------------------------
+_Runner = Any  # Callable[[list[str]], subprocess.CompletedProcess[str]] — injectable for tests
+
+
+def _hermes_get(hermes: str, key: str, run: _Runner) -> Any:
+    """A Hermes config value as JSON (``None`` when the key is unset). Raises on anything else,
+    so an unreadable config is never merged into blindly."""
+    proc = run([hermes, "config", "get", key, "--json"])
+    if proc.returncode != 0:
+        if "not set" in f"{proc.stdout}{proc.stderr}".lower():
+            return None
+        detail = (proc.stderr or proc.stdout).strip()[:200]
+        raise RegistrationError(f"`hermes config get {key}` failed: {detail}")
+    try:
+        return json.loads(proc.stdout)
+    except ValueError as exc:
+        raise RegistrationError(f"`hermes config get {key}` returned non-JSON output") from exc
+
+
+def _hermes_set(hermes: str, key: str, value: Any, run: _Runner) -> None:
+    proc = run([hermes, "config", "set", key, json.dumps(value)])
+    if proc.returncode != 0:
+        detail = (proc.stderr or proc.stdout).strip()[:200]
+        raise RegistrationError(f"`hermes config set {key}` failed: {detail}")
+
+
+def _merge_hermes_entries(
+    entries: list[Any], script: str, desired: dict[str, Any]
+) -> tuple[list[Any], bool]:
+    """Our hook in a Hermes ``hooks.<event>`` list, merged like ``_merge_hooks_into``: an entry
+    is ours when the script it runs has our basename; it is updated in place (the user's extra
+    keys survive), duplicates are dropped, everyone else's entries are left alone."""
+    out = list(entries)
+    ours = [
+        e
+        for e in out
+        if isinstance(e, dict) and os.path.basename(command_executable(e.get("command"))) == script
+    ]
+    if not ours:
+        return [*out, desired], True
+    keep = ours[0]
+    changed = False
+    if os.sep not in command_executable(desired["command"]) and os.path.isfile(
+        command_executable(keep.get("command"))
+    ):  # ours didn't resolve on PATH right now — never trade a working path for a bare name
+        desired = {**desired, "command": keep["command"]}
+    if any(keep.get(key) != value for key, value in desired.items()):
+        keep.update(desired)
+        changed = True
+    for dupe in ours[1:]:
+        out = [e for e in out if e is not dupe]
+        changed = True
+    return out, changed
+
+
+def register_into_hermes(
+    config: Config, *, hermes_bin: str | None = None, run: _Runner | None = None
+) -> dict[str, Any]:
+    """Wire our hooks (``hooks.pre_llm_call`` / ``hooks.post_llm_call``) and MCP server
+    (``mcp_servers.sup-mem``) into Hermes Agent.
+
+    Hermes' ``config.yaml`` is owned by the ``hermes`` CLI (it validates keys and a live gateway
+    reloads it), so every read and write goes through ``hermes config get --json`` /
+    ``hermes config set`` — nothing here edits YAML. All three values are read before any is
+    written; an unreadable one aborts with ``RegistrationError`` and nothing is touched.
+    """
+    hermes = hermes_bin or shutil.which("hermes")
+    if not hermes:
+        raise RegistrationError("the `hermes` CLI is not on PATH")
+    runner: _Runner = run or _run
+
+    current: dict[str, list[Any]] = {}
+    for role, event in HERMES_EVENTS.items():
+        value = _hermes_get(hermes, f"hooks.{event}", runner)
+        if value is not None and not isinstance(value, list):
+            raise RegistrationError(f"Hermes hooks.{event} is not a list — left untouched")
+        current[role] = value or []
+    mcp_key = f"mcp_servers.{MCP_SERVER_NAME}"
+    mcp_current = _hermes_get(hermes, mcp_key, runner)
+    if mcp_current is not None and not isinstance(mcp_current, dict):
+        raise RegistrationError(f"Hermes {mcp_key} is not a mapping — left untouched")
+
+    hooks_changed = False
+    for role, event in HERMES_EVENTS.items():
+        desired = {
+            "command": _hook_command(SCRIPTS[role], "hermes"),
+            "timeout": HERMES_TIMEOUTS[role],
+        }
+        merged, changed = _merge_hermes_entries(current[role], SCRIPTS[role], desired)
+        if changed:
+            _hermes_set(hermes, f"hooks.{event}", merged, runner)
+            hooks_changed = True
+
+    command = _mcp_command()
+    desired_mcp = {"command": command, "args": ["serve"]}
+    existing = mcp_current or {}
+    mcp_changed = any(existing.get(key) != value for key, value in desired_mcp.items())
+    if mcp_changed:  # keep the user's extra keys (enabled, timeout, tool filters …)
+        _hermes_set(hermes, mcp_key, {**existing, **desired_mcp}, runner)
+
+    warnings = _venv_warnings(command)
+    if hooks_changed:
+        warnings.append(
+            "Hermes asks for consent once per new shell hook. Approve it at the CLI prompt "
+            "(or launch once with `hermes --accept-hooks`); Desktop/TUI skip unapproved hooks. "
+            "`hermes hooks doctor` shows the status."
+        )
+    return {
+        "client": "hermes",
+        "config_dir": "hermes config",
+        "settings_path": "hermes config: "
+        + ", ".join(f"hooks.{event}" for event in HERMES_EVENTS.values()),
+        "mcp_target": f"hermes config: {mcp_key}",
         "hooks_changed": hooks_changed,
         "mcp_changed": mcp_changed,
         "mcp_command": command,
