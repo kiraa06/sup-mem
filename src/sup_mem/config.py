@@ -31,6 +31,9 @@ class RetrievalConfig:
     # Per-memory injection cap for the HOOK (chars; 0 = unlimited). Long memories inject a
     # clipped head + a "use recall" tail; explicit `recall` always serves the full text.
     max_inject_chars: int = 600
+    # Hosts that must NOT get the Tier-0 pinned facts injected every turn — e.g. ["hermes"] when
+    # Hermes already carries the same rules in its SOUL.md. Names as in `sup-mem init --client`.
+    pinned_skip_clients: list[str] = field(default_factory=list)
 
 
 @dataclass
@@ -445,6 +448,7 @@ backend = "{c.backend}"   # "sqlite_fts" (default, no deps) | "qdrant" (vector) 
 k = {c.retrieval.k}              # max memories injected/returned per query
 threshold = {c.retrieval.threshold}      # 0..1 relevance gate; tune with the retrieval log
 max_inject_chars = {c.retrieval.max_inject_chars}   # per-memory hook clip; 0 = unlimited
+pinned_skip_clients = {_arr(c.retrieval.pinned_skip_clients)}   # hosts that skip pinned.md
 
 [tier1]
 # Skip-gate ONLY — never decides whether a relevant memory exists (I3). A turn is skipped iff

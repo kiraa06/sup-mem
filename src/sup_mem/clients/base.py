@@ -3,7 +3,8 @@
 Everything else (retrieval, ranking, the ledger, provenance, archival) is host-agnostic. A
 client differs in exactly three ways, and this base captures all three:
 
-  * ``register`` — where its config lives and in what format (JSON vs TOML, one file vs two).
+  * ``register`` — where its config lives and in what format (JSON vs TOML, one file vs two,
+    or a host CLI that owns its config, as for Hermes).
   * ``events``   — the event *names* it fires (Claude & Codex share them; Gemini renames).
   * ``parse_transcript`` + ``dialect`` — how its session transcript is shaped on disk, and
     whether injected context goes to stdout as plain text or a JSON envelope.
@@ -131,3 +132,9 @@ class ClientAdapter:
     def parse_transcript(self, path: Path) -> list[Turn]:
         """Parse this host's session transcript into ordered user/assistant turns."""
         raise NotImplementedError
+
+    def turns_from_payload(self, data: dict[str, Any]) -> list[Turn] | None:
+        """Turns carried in the Stop hook's own payload, for hosts that pipe the conversation
+        instead of naming a transcript file. ``None`` = not this host's shape; read
+        ``transcript_path`` instead (the default, and every file-transcript host)."""
+        return None
